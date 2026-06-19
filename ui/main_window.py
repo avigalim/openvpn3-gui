@@ -387,12 +387,33 @@ class MainWindow(QMainWindow):
 
         self._refresh_profiles()
 
+    def _build_input_dialog(self, title):
+        dialog = QInputDialog(self)
+        dialog.setWindowTitle(title)
+        dialog.setMinimumSize(420, 160)
+        dialog.setStyleSheet(STYLESHEET + """
+            QInputDialog QLabel {
+                font-size: 14px;
+                color: #374151;
+                padding-bottom: 4px;
+            }
+            QLineEdit, QComboBox {
+                font-size: 14px;
+                padding: 8px 10px;
+                border: 1px solid #d1d5db;
+                border-radius: 6px;
+                min-height: 22px;
+            }
+        """)
+        return dialog
+
     def _prompt_credentials(self, label, is_password):
-        mode = QLineEdit.Password if is_password else QLineEdit.Normal
-        value, ok = QInputDialog.getText(self, "Authentication Required", label, mode)
-        if not ok:
+        dialog = self._build_input_dialog("Authentication Required")
+        dialog.setLabelText(label)
+        dialog.setTextEchoMode(QLineEdit.Password if is_password else QLineEdit.Normal)
+        if dialog.exec() != QInputDialog.Accepted:
             raise RuntimeError("Authentication cancelled")
-        return value
+        return dialog.textValue()
 
     # =========================
     # State Machine Logic
@@ -417,11 +438,14 @@ class MainWindow(QMainWindow):
         current_item = self.profile_list.currentItem()
         default_index = names.index(current_item.text()) if current_item and current_item.text() in names else 0
 
-        name, ok = QInputDialog.getItem(
-            self, "Connect to VPN", "Profile:", names, default_index, False
-        )
-        if not ok:
+        dialog = self._build_input_dialog("Connect to VPN")
+        dialog.setLabelText("Select a profile to connect:")
+        dialog.setComboBoxItems(names)
+        dialog.setComboBoxEditable(False)
+        dialog.setTextValue(names[default_index])
+        if dialog.exec() != QInputDialog.Accepted:
             return
+        name = dialog.textValue()
 
         cfg_path = next(p["path"] for p in profiles if p["name"] == name)
         for i in range(self.profile_list.count()):
