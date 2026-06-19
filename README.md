@@ -23,17 +23,41 @@ with a system tray icon for quick connect/disconnect.
 - System tray icon with quick Connect/Disconnect/Quit, independent of the
   main window
 
+## Tested on
+
+Linux Mint 22.3 (Cinnamon). It hasn't been tried on other distros or
+desktop environments — it should work anywhere `openvpn3-linux` and PySide6
+run, but that's untested.
+
 ## Requirements
 
-- Linux with the `openvpn3-linux` package installed and its D-Bus services
-  running (`net.openvpn.v3.*`)
-- System packages: `python3-gi`, `python3-dbus`
-- Python 3 with PySide6 (see `requirements.txt`)
+System packages (Debian/Ubuntu/Mint package names):
 
-This app talks to the system D-Bus services via the official `openvpn3`
-Python bindings, so it relies on system-installed `gi`/`dbus` packages
-rather than ones installed in the virtualenv. The provided `myenv` is set up
-with `include-system-site-packages = true` for this reason.
+- `openvpn3-client` — the `openvpn3-linux` D-Bus services
+  (`net.openvpn.v3.*`) and the `openvpn3` Python bindings this app calls into
+- `python3-gi` — GLib main loop integration
+- `python3-dbus` — D-Bus bindings used by the `openvpn3` Python module
+
+```bash
+sudo apt install openvpn3-client python3-gi python3-dbus
+```
+
+Python packages (installed via `requirements.txt`):
+
+- `PySide6`
+
+`gi`, `dbus`, and `openvpn3` are **not** pip-installable in any meaningful
+way here — they come from the system packages above. The app's virtualenv
+must therefore be created with `--system-site-packages` so it can see them.
+
+## Setup
+
+```bash
+git clone <this-repo-url>
+cd openvpn3-gui
+python3 -m venv --system-site-packages myenv
+./myenv/bin/pip install -r requirements.txt
+```
 
 ## Running
 
@@ -52,3 +76,7 @@ or directly:
 A `.desktop` launcher pointing at `openvpn3-gui.sh` can be placed in
 `~/.local/share/applications/` to run the app from the Linux Mint menu like
 any other application.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
