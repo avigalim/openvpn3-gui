@@ -73,9 +73,20 @@ or directly:
 
 ## Desktop integration
 
-A `.desktop` launcher pointing at `openvpn3-gui.sh` can be placed in
-`~/.local/share/applications/` to run the app from the Linux Mint menu like
-any other application.
+To add OpenVPN 3 to your application menu (the start button), run this once
+from the project folder, after the Setup steps:
+
+```bash
+./install-shortcut.sh
+```
+
+It creates `~/.local/share/applications/openvpn3-gui.desktop` pointing at
+this folder, so don't move or delete the folder afterwards. If you do move
+it, run the script again. To remove the entry:
+
+```bash
+./install-shortcut.sh --remove
+```
 
 ## License
 

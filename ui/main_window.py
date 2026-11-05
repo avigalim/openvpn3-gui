@@ -13,8 +13,8 @@ from PySide6.QtWidgets import (
     QWidget,
     QLabel,
     QPushButton,
-    QListWidget,
-    QListWidgetItem,
+    QComboBox,
+    QDialogButtonBox,
     QVBoxLayout,
     QHBoxLayout,
     QGroupBox,
@@ -70,27 +70,28 @@ QLabel#detailLabel {
     font-size: 12px;
 }
 
-QListWidget {
+QComboBox {
     background-color: #ffffff;
-    border: 1px solid #e2e4e9;
-    border-radius: 10px;
-    padding: 4px;
-    outline: none;
-}
-
-QListWidget::item {
+    border: 1px solid #d1d5db;
+    border-radius: 8px;
     padding: 8px 10px;
-    border-radius: 6px;
+    min-height: 22px;
+    font-size: 14px;
     color: #1f2937;
 }
 
-QListWidget::item:selected {
-    background-color: #2563eb;
-    color: #ffffff;
+QComboBox:disabled {
+    color: #9ca3af;
+    background-color: #f3f4f6;
 }
 
-QListWidget::item:hover:!selected {
-    background-color: #eef2ff;
+QComboBox QAbstractItemView {
+    background-color: #ffffff;
+    border: 1px solid #d1d5db;
+    selection-background-color: #2563eb;
+    selection-color: #ffffff;
+    color: #1f2937;
+    outline: none;
 }
 
 QPushButton {
@@ -151,6 +152,27 @@ QStatusBar {
 """
 
 
+class StyledInputDialog(QInputDialog):
+    """Input dialog with colored text buttons (blue main action) instead of theme icons."""
+
+    def showEvent(self, event):
+        # QInputDialog creates its button box lazily, so style it on first show.
+        box = self.findChild(QDialogButtonBox)
+        if box is not None:
+            for role in (QDialogButtonBox.Ok, QDialogButtonBox.Cancel):
+                btn = box.button(role)
+                if btn is not None:
+                    btn.setIcon(QIcon())
+                    btn.setCursor(Qt.PointingHandCursor)
+                    btn.setMinimumWidth(90)
+            ok = box.button(QDialogButtonBox.Ok)
+            if ok is not None:
+                ok.setObjectName("primaryButton")
+                ok.style().unpolish(ok)
+                ok.style().polish(ok)
+        super().showEvent(event)
+
+
 class ConnectionState:
     DISCONNECTED = "disconnected"
     CONNECTING = "connecting"
@@ -209,6 +231,7 @@ class MainWindow(QMainWindow):
             if sess["minor"] == "CONN_CONNECTED" and self.active_connection_path is None:
                 self.active_connection_path = sess["path"]
                 self.current_profile = sess["config_name"]
+                self._select_profile(sess["config_name"])
                 self.state = ConnectionState.CONNECTED
                 try:
                     self.connection_info = self.ovpn.get_connection_info(sess["path"])
@@ -217,6 +240,36 @@ class MainWindow(QMainWindow):
                 self._status_timer.start(2000)
             else:
                 self.ovpn.cleanup_session(sess["path"])
+
+    def _select_profile(self, name):
+        index = self.profile_combo.findText(name)
+        if index >= 0:
+            self.profile_combo.setCurrentIndex(index)
+
+    def _selected_name(self):
+        return self.profile_combo.currentText() if self.profile_combo.count() else None
+
+    def _selected_path(self):
+        return self.profile_combo.currentData() if self.profile_combo.count() else None
+
+    def _on_profile_chosen(self):
+        """User picked an entry in the drop down."""
+        name = self._selected_name()
+        if self.state == ConnectionState.CONNECTED and name != self.current_profile:
+            box = QMessageBox(self)
+            box.setIcon(QMessageBox.Question)
+            box.setWindowTitle("Switch Profile")
+            box.setText(f"You are currently connected to '{self.current_profile}'.")
+            box.setInformativeText(f"Disconnect and switch to '{name}'?")
+            switch_btn = box.addButton("Disconnect and switch", QMessageBox.AcceptRole)
+            box.addButton("Cancel", QMessageBox.RejectRole)
+            box.exec()
+            if box.clickedButton() is switch_btn:
+                self._disconnect()
+                self._start_connect()
+                return
+            self._select_profile(self.current_profile)
+        self._update_ui()
 
     def _on_quit(self):
         if self.state in (ConnectionState.CONNECTED, ConnectionState.CONNECTING):
@@ -297,7 +350,7 @@ class MainWindow(QMainWindow):
         header_layout.addStretch()
 
         # ---- Status Panel ----
-        status_group = QGroupBox("Connection Status")
+        status_group = QGroupBox("2. Connect")
         status_layout = QVBoxLayout()
         status_layout.setSpacing(4)
 
@@ -326,11 +379,11 @@ class MainWindow(QMainWindow):
         status_group.setLayout(status_layout)
 
         # ---- Profiles List ----
-        profiles_label = QLabel("VPN Profiles")
+        profiles_label = QLabel("1. Choose a profile")
         profiles_label.setObjectName("title")
 
-        self.profile_list = QListWidget()
-        self.profile_list.setAlternatingRowColors(False)
+        self.profile_combo = QComboBox()
+        self.profile_combo.setCursor(Qt.PointingHandCursor)
 
         # ---- Buttons Row ----
         buttons_layout = QHBoxLayout()
@@ -348,10 +401,10 @@ class MainWindow(QMainWindow):
 
         # ---- Assemble ----
         main_layout.addLayout(header_layout)
-        main_layout.addWidget(status_group)
         main_layout.addWidget(profiles_label)
-        main_layout.addWidget(self.profile_list)
+        main_layout.addWidget(self.profile_combo)
         main_layout.addLayout(buttons_layout)
+        main_layout.addWidget(status_group)
 
         self.setCentralWidget(central)
 
@@ -362,17 +415,19 @@ class MainWindow(QMainWindow):
         self.connect_button.clicked.connect(self._on_connect_clicked)
         self.btn_import.clicked.connect(self._on_import_clicked)
         self.btn_remove.clicked.connect(self._on_remove_clicked)
+        self.profile_combo.activated.connect(self._on_profile_chosen)
 
     # =========================
     # Profile Management
     # =========================
 
     def _refresh_profiles(self):
-        self.profile_list.clear()
+        previous = self._selected_name() if hasattr(self, "profile_combo") else None
+        self.profile_combo.clear()
         for profile in self.ovpn.list_profiles():
-            item = QListWidgetItem(profile["name"])
-            item.setData(Qt.UserRole, profile["path"])
-            self.profile_list.addItem(item)
+            self.profile_combo.addItem(profile["name"], profile["path"])
+        if previous:
+            self._select_profile(previous)
 
     def _on_import_clicked(self):
         file_path, _ = QFileDialog.getOpenFileName(
@@ -399,18 +454,18 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Imported {name}")
 
     def _on_remove_clicked(self):
-        item = self.profile_list.currentItem()
-        if not item:
+        name = self._selected_name()
+        if not name:
             self.statusBar().showMessage("No profile selected")
             return
 
         if QMessageBox.question(
-            self, "Remove Profile", f"Remove profile '{item.text()}'?"
+            self, "Remove Profile", f"Remove profile '{name}'?"
         ) != QMessageBox.Yes:
             return
 
         try:
-            self.ovpn.remove_profile(item.data(Qt.UserRole))
+            self.ovpn.remove_profile(self._selected_path())
         except Exception as e:
             self.statusBar().showMessage(f"Remove failed: {e}")
             return
@@ -418,7 +473,7 @@ class MainWindow(QMainWindow):
         self._refresh_profiles()
 
     def _build_input_dialog(self, title):
-        dialog = QInputDialog(self)
+        dialog = StyledInputDialog(self)
         dialog.setWindowTitle(title)
         dialog.setMinimumSize(420, 160)
         dialog.setStyleSheet(STYLESHEET + """
@@ -435,6 +490,7 @@ class MainWindow(QMainWindow):
                 min-height: 22px;
             }
         """)
+
         return dialog
 
     def _prompt_credentials(self, label, is_password):
@@ -450,7 +506,7 @@ class MainWindow(QMainWindow):
     # =========================
 
     def _on_connect_clicked(self):
-        if self.state == ConnectionState.DISCONNECTED:
+        if self.state in (ConnectionState.DISCONNECTED, ConnectionState.ERROR):
             self._start_connect()
         elif self.state in (ConnectionState.CONNECTED, ConnectionState.CONNECTING):
             self._disconnect()
@@ -465,8 +521,8 @@ class MainWindow(QMainWindow):
             return
 
         names = [p["name"] for p in profiles]
-        current_item = self.profile_list.currentItem()
-        default_index = names.index(current_item.text()) if current_item and current_item.text() in names else 0
+        selected = self._selected_name()
+        default_index = names.index(selected) if selected in names else 0
 
         dialog = self._build_input_dialog("Connect to VPN")
         dialog.setLabelText("Select a profile to connect:")
@@ -478,10 +534,7 @@ class MainWindow(QMainWindow):
         name = dialog.textValue()
 
         cfg_path = next(p["path"] for p in profiles if p["name"] == name)
-        for i in range(self.profile_list.count()):
-            if self.profile_list.item(i).text() == name:
-                self.profile_list.setCurrentRow(i)
-                break
+        self._select_profile(name)
 
         self._start_connect(name, cfg_path)
 
@@ -490,12 +543,11 @@ class MainWindow(QMainWindow):
             return
 
         if profile_name is None or cfg_path is None:
-            item = self.profile_list.currentItem()
-            if not item:
+            profile_name = self._selected_name()
+            cfg_path = self._selected_path()
+            if not profile_name:
                 self._notify("OpenVPN 3", "No profile selected")
                 return
-            profile_name = item.text()
-            cfg_path = item.data(Qt.UserRole)
 
         self.current_profile = profile_name
         self.state = ConnectionState.CONNECTING
@@ -642,6 +694,18 @@ class MainWindow(QMainWindow):
             self.connect_button.setEnabled(True)
 
             self.statusBar().showMessage(f"Connection error: {self.last_error or 'Unknown error'}")
+        busy = self.state == ConnectionState.CONNECTING
+        self.profile_combo.setEnabled(not busy)
+        name = self._selected_name()
+        active = (
+            self.state in (ConnectionState.CONNECTED, ConnectionState.CONNECTING)
+            and name == self.current_profile
+        )
+        self.btn_remove.setEnabled(not active)
+        self.connect_button.setEnabled(
+            self.connect_button.isEnabled()
+            and (self.state != ConnectionState.DISCONNECTED or name is not None)
+        )
         self._update_tray()
 
     def _on_tray_activated(self, reason):
