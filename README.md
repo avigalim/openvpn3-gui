@@ -13,15 +13,23 @@ It's a small PySide6 application that talks directly to the `openvpn3-linux`
 D-Bus services to import configuration profiles and start/stop VPN sessions,
 with a system tray icon for quick connect/disconnect.
 
+![OpenVPN 3 GUI, connected](docs/screenshot.png)
+
 ## Features
 
-- Import, list, and remove OpenVPN 3 configuration profiles
-- Connect/disconnect with live status (including server name/IP once
-  connected)
+- Choose a profile from a drop down, then connect with one click
+- Import and remove OpenVPN 3 configuration profiles
+- Live connection status, including server name and IP once connected
+- Cancel a connection attempt at any time; attempts time out after 60 seconds
+- Switch profiles while connected, with a confirmation first
+- Failed or stale sessions are cleaned up automatically, so one bad attempt
+  can't block later connections
+- Picks up a connection that is still running when the app is restarted
 - Prompts for username/password (or other credentials) when a profile
   requires them
 - System tray icon with quick Connect/Disconnect/Quit, independent of the
   main window
+- Optional application menu entry (see Desktop integration)
 
 ## Tested on
 
