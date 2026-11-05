@@ -1,4 +1,5 @@
 import threading
+import time
 
 import dbus
 import openvpn3
@@ -42,8 +43,17 @@ class OpenVPN3Client:
         Returns the D-Bus session object path.
         """
         cfg = self.config_mgr.Retrieve(cfg_path)
-        existing = self.session_mgr.LookupConfigName(cfg.GetConfigName())
-        session = self.session_mgr.Retrieve(existing[0]) if existing else self.session_mgr.NewTunnel(cfg)
+        config_name = cfg.GetConfigName()
+        session = None
+        existing = self.session_mgr.LookupConfigName(config_name)
+        if existing:
+            old = self.session_mgr.Retrieve(existing[0])
+            if self._minor(old) == "CONN_CONNECTED":
+                return str(old.GetPath())
+            # Stale, failed or half-open session: remove it so it cannot block a fresh attempt.
+            self._safe_disconnect(old)
+            self._wait_until_gone(config_name)
+        session = self.session_mgr.NewTunnel(cfg)
 
         try:
             for _ in range(5):
@@ -70,6 +80,43 @@ class OpenVPN3Client:
 
     def disconnect_connection(self, session_path):
         self.session_mgr.Retrieve(session_path).Disconnect()
+
+    def cleanup_session(self, session_path):
+        """Best-effort removal of a session. Never raises."""
+        try:
+            self._safe_disconnect(self.session_mgr.Retrieve(session_path))
+        except Exception:
+            pass
+
+    def list_sessions(self):
+        """Returns a list of dicts: {"path", "config_name", "minor"} for sessions in the backend."""
+        result = []
+        for session in self.session_mgr.FetchAvailableSessions():
+            try:
+                result.append({
+                    "path": str(session.GetPath()),
+                    "config_name": str(session.GetProperty("config_name")),
+                    "minor": self._minor(session),
+                })
+            except Exception:
+                continue
+        return result
+
+    @staticmethod
+    def _minor(session):
+        return session.GetStatus()["minor"].name
+
+    @staticmethod
+    def _safe_disconnect(session):
+        try:
+            session.Disconnect()
+        except Exception:
+            pass
+
+    def _wait_until_gone(self, config_name, timeout=3.0):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline and self.session_mgr.LookupConfigName(config_name):
+            time.sleep(0.1)
 
     def get_connection_status(self, session_path):
         """Returns {"minor": StatusMinor name, "message": human-readable reason}"""

@@ -24,7 +24,9 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
 )
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, QElapsedTimer
+
+CONNECT_TIMEOUT_MS = 60_000
 
 STYLESHEET = """
 QMainWindow, QWidget#central {
@@ -176,17 +178,45 @@ class MainWindow(QMainWindow):
         self.connection_info = None
         self.last_error = None
 
+        self._status_timer = QTimer(self)
+        self._status_timer.timeout.connect(self._poll_connection_status)
+        self._connect_clock = QElapsedTimer()
+
         self._build_ui()
         self._refresh_profiles()
         self.tray_icon = None
         self._create_tray_icon()
         self._connect_signals()
+        self._adopt_existing_sessions()
         self._update_ui()
         self.setAttribute(Qt.WA_QuitOnClose, False)
 
     def closeEvent(self, event):
         self.tray_icon.hide()
         event.accept()
+
+    def _adopt_existing_sessions(self):
+        """
+        Sessions left over from a previous run: adopt a live connection,
+        remove anything half-open or failed so it cannot block new attempts.
+        """
+        try:
+            sessions = self.ovpn.list_sessions()
+        except Exception:
+            return
+
+        for sess in sessions:
+            if sess["minor"] == "CONN_CONNECTED" and self.active_connection_path is None:
+                self.active_connection_path = sess["path"]
+                self.current_profile = sess["config_name"]
+                self.state = ConnectionState.CONNECTED
+                try:
+                    self.connection_info = self.ovpn.get_connection_info(sess["path"])
+                except Exception:
+                    self.connection_info = None
+                self._status_timer.start(2000)
+            else:
+                self.ovpn.cleanup_session(sess["path"])
 
     def _on_quit(self):
         if self.state in (ConnectionState.CONNECTED, ConnectionState.CONNECTING):
@@ -422,7 +452,7 @@ class MainWindow(QMainWindow):
     def _on_connect_clicked(self):
         if self.state == ConnectionState.DISCONNECTED:
             self._start_connect()
-        elif self.state == ConnectionState.CONNECTED:
+        elif self.state in (ConnectionState.CONNECTED, ConnectionState.CONNECTING):
             self._disconnect()
 
     def _on_tray_connect(self):
@@ -479,8 +509,7 @@ class MainWindow(QMainWindow):
             self._fail(f"Connection failed: {e}")
             return
 
-        self._status_timer = QTimer(self)
-        self._status_timer.timeout.connect(self._poll_connection_status)
+        self._connect_clock.start()
         self._status_timer.start(1000)
 
     def _poll_connection_status(self):
@@ -493,25 +522,35 @@ class MainWindow(QMainWindow):
         minor = status["minor"]
 
         if minor == "CONN_CONNECTED":
-            self.state = ConnectionState.CONNECTED
-            try:
-                self.connection_info = self.ovpn.get_connection_info(self.active_connection_path)
-            except Exception:
-                self.connection_info = None
-            self._status_timer.stop()
-            self._update_ui()
+            if self.state != ConnectionState.CONNECTED:
+                self.state = ConnectionState.CONNECTED
+                try:
+                    self.connection_info = self.ovpn.get_connection_info(self.active_connection_path)
+                except Exception:
+                    self.connection_info = None
+                self._status_timer.setInterval(2000)
+                self._update_ui()
         elif minor in ("CONN_FAILED", "CONN_AUTH_FAILED"):
             self._status_timer.stop()
             self._fail(status["message"] or "Connection failed")
         elif minor in ("CONN_DISCONNECTED", "SESS_REMOVED"):
             self.state = ConnectionState.DISCONNECTED
             self.active_connection_path = None
+            self.connection_info = None
             self._status_timer.stop()
             self._update_ui()
-        else:
-            self._update_ui()
+        elif self.state == ConnectionState.CONNECTING:
+            if self._connect_clock.elapsed() > CONNECT_TIMEOUT_MS:
+                self._status_timer.stop()
+                self._fail(f"Timed out after {CONNECT_TIMEOUT_MS // 1000} seconds")
+            else:
+                self._update_ui()
 
     def _fail(self, message):
+        self._status_timer.stop()
+        if self.active_connection_path:
+            # Remove the dead session so it cannot block the next attempt.
+            self.ovpn.cleanup_session(self.active_connection_path)
         self.state = ConnectionState.ERROR
         self.last_error = message
         self.active_connection_path = None
@@ -526,8 +565,7 @@ class MainWindow(QMainWindow):
         if self.state not in (ConnectionState.CONNECTED, ConnectionState.CONNECTING):
             return
 
-        if hasattr(self, "_status_timer"):
-            self._status_timer.stop()
+        self._status_timer.stop()
         if self.active_connection_path:
             try:
                 self.ovpn.disconnect_connection(self.active_connection_path)
@@ -567,8 +605,8 @@ class MainWindow(QMainWindow):
             self.server_label.setText("Server: resolving…")
             self.ip_label.setText("IP: —")
 
-            self.connect_button.setText("Connecting…")
-            self.connect_button.setEnabled(False)
+            self.connect_button.setText("Cancel")
+            self.connect_button.setEnabled(True)
 
             self.statusBar().showMessage("Connecting…")
 
