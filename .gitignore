@@ -2,3 +2,10 @@ myenv/
 path/
 __pycache__/
 *.pyc
+
+# VPN profiles and keys must never be committed
+*.ovpn
+*.conf
+*.key
+*.crt
+*.pem
